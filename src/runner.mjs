@@ -18,10 +18,49 @@ function isExecutableFile(filePath) {
   }
 }
 
+function splitPathEnv(pathVar, platform) {
+  if (!pathVar) return [];
+  if (platform !== "win32") {
+    return pathVar.split(":").filter(Boolean);
+  }
+  const dirs = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < pathVar.length; i++) {
+    const ch = pathVar[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (ch === ";" && !inQuotes) {
+      const trimmed = current.trim();
+      if (trimmed) dirs.push(trimmed);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  const tail = current.trim();
+  if (tail) dirs.push(tail);
+  return dirs;
+}
+
+function getWindowsPathExts(env) {
+  const raw = env.PATHEXT || env.PathExt || "";
+  if (raw) {
+    const exts = raw
+      .split(";")
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.startsWith("."));
+    if (exts.length > 0) return exts;
+  }
+  return [".exe", ".com", ".cmd", ".bat"];
+}
+
 export function resolveExecutable(command, options = {}) {
   const env = options.env || process.env;
   const platform = options.platform || process.platform;
-  const trimmed = String(command || "").trim();
+  const trimmed = String(command || "").trim().replace(/^"(.*)"$/, "$1");
   if (!trimmed) return null;
 
   // Explicit path provided
@@ -31,11 +70,8 @@ export function resolveExecutable(command, options = {}) {
   }
 
   const pathVar = env.PATH || env.Path || env.path || "";
-  const dirs = pathVar.split(path.delimiter).filter(Boolean);
-  const extensions =
-    platform === "win32"
-      ? [".exe", ".com", ".cmd", ".bat"]
-      : [""];
+  const dirs = splitPathEnv(pathVar, platform);
+  const extensions = platform === "win32" ? getWindowsPathExts(env) : [""];
 
   const hasExt = path.extname(trimmed) !== "";
 
@@ -246,6 +282,7 @@ export async function runRoutedSubagent({
 
   let spawnCmd = resolved;
   let spawnArgs = invocation.args;
+  let windowsVerbatimArguments = false;
   const unwrapped = unwrapWindowsNpmShim(resolved);
   if (unwrapped) {
     spawnCmd = unwrapped.command;
@@ -259,10 +296,12 @@ export async function runRoutedSubagent({
       if (/[\r\n&|<>^%!]/.test(arg)) {
         throw new Error(`Refusing to pass shell metacharacter to .cmd shim: ${arg}`);
       }
-      return /[\s"]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg;
+      if (arg.length > 0 && !/[\s"]/.test(arg)) return arg;
+      return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
     });
     spawnCmd = comspec;
     spawnArgs = ["/d", "/s", "/c", `"${quoted.join(" ")}"`];
+    windowsVerbatimArguments = true;
   }
 
   const started = performance.now();
@@ -276,6 +315,7 @@ export async function runRoutedSubagent({
       env: childEnv,
       shell: false,
       windowsHide: true,
+      windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
     });
 

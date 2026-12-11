@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,10 +8,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = path.resolve(__dirname, "..");
 const SKILL_SOURCE = path.join(PACKAGE_ROOT, "skills", "subagent-router", "SKILL.md");
 
+const VALID_TARGETS = Object.freeze(["claude", "codex", "gemini"]);
 const BACKUP_SUFFIX = ".bak-subagent-router";
-const HOOK_MARKER = "subagent-router";
+const SKILL_MANAGED_MARKER = "<!-- managed-by: @malsa-dev/subagent-router -->";
 const TOML_SECTION_START = "# >>> subagent-router mcp >>>";
 const TOML_SECTION_END = "# <<< subagent-router mcp <<<";
+
+function makeTempPath(targetPath) {
+  return `${targetPath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+}
+
+function atomicWriteFile(targetPath, content) {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmpPath = makeTempPath(targetPath);
+  fs.writeFileSync(tmpPath, content, "utf8");
+  fs.renameSync(tmpPath, targetPath);
+}
 
 function atomicWriteWithBackup(targetPath, content) {
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
@@ -19,15 +32,69 @@ function atomicWriteWithBackup(targetPath, content) {
   if (existed && !fs.existsSync(backupPath)) {
     fs.copyFileSync(targetPath, backupPath);
   }
-  const tmpPath = `${targetPath}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmpPath, content, "utf8");
-  fs.renameSync(tmpPath, targetPath);
+  atomicWriteFile(targetPath, content);
   return { existed, backupPath: existed ? backupPath : null };
+}
+
+function isManagedSkillContent(text) {
+  return typeof text === "string" && text.includes(SKILL_MANAGED_MARKER);
+}
+
+function isManagedHookItem(h) {
+  if (!h || typeof h !== "object") return false;
+  if (h.name === "subagent-router") return true;
+  if (typeof h.command !== "string") return false;
+  return h.command.includes("@malsa-dev/subagent-router") || /\bsubagent-router\b.*\bhook\b/i.test(h.command);
+}
+
+function stripManagedHooks(entries) {
+  let removed = false;
+  const nextEntries = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object" || !Array.isArray(entry.hooks)) {
+      nextEntries.push(entry);
+      continue;
+    }
+    const keptHooks = entry.hooks.filter((h) => !isManagedHookItem(h));
+    if (keptHooks.length !== entry.hooks.length) {
+      removed = true;
+      if (keptHooks.length > 0) {
+        nextEntries.push({ ...entry, hooks: keptHooks });
+      }
+    } else {
+      nextEntries.push(entry);
+    }
+  }
+  return { removed, entries: nextEntries };
+}
+
+function isManagedJsonMcpEntry(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (entry.command !== "npx" || !Array.isArray(entry.args)) return false;
+  return entry.args.includes("@malsa-dev/subagent-router") && entry.args.includes("mcp");
+}
+
+function normalizeTargets(rawTargets) {
+  if (rawTargets === undefined) {
+    return [...VALID_TARGETS];
+  }
+  if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+    throw new Error(`Invalid targets: specify at least one of ${VALID_TARGETS.join(", ")}`);
+  }
+  const normalized = [];
+  for (const raw of rawTargets) {
+    const t = String(raw || "").trim().toLowerCase();
+    if (!VALID_TARGETS.includes(t)) {
+      throw new Error(`Unsupported target '${raw}'. Valid targets: ${VALID_TARGETS.join(", ")}`);
+    }
+    if (!normalized.includes(t)) normalized.push(t);
+  }
+  return normalized;
 }
 
 function readJsonSafe(filePath) {
   if (!fs.existsSync(filePath)) return {};
-  const raw = fs.readFileSync(filePath, "utf8").trim();
+  const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "").trim();
   if (!raw) return {};
   const parsed = JSON.parse(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -74,12 +141,8 @@ function upsertClaudeHook(settings, hookCommand) {
   if (!out.hooks || typeof out.hooks !== "object") out.hooks = {};
   if (!Array.isArray(out.hooks.PreToolUse)) out.hooks.PreToolUse = [];
 
-  const filtered = out.hooks.PreToolUse.filter((entry) => {
-    const hooks = Array.isArray(entry?.hooks) ? entry.hooks : [];
-    return !hooks.some((h) => typeof h?.command === "string" && h.command.includes(HOOK_MARKER));
-  });
-
-  filtered.push({
+  const { entries } = stripManagedHooks(out.hooks.PreToolUse);
+  entries.push({
     matcher: "Agent|Task",
     hooks: [
       {
@@ -89,19 +152,16 @@ function upsertClaudeHook(settings, hookCommand) {
       },
     ],
   });
-  out.hooks.PreToolUse = filtered;
+  out.hooks.PreToolUse = entries;
   return out;
 }
 
 function removeClaudeHook(settings) {
   const out = structuredClone(settings);
   if (!out.hooks || !Array.isArray(out.hooks.PreToolUse)) return { changed: false, settings: out };
-  const before = out.hooks.PreToolUse.length;
-  out.hooks.PreToolUse = out.hooks.PreToolUse.filter((entry) => {
-    const hooks = Array.isArray(entry?.hooks) ? entry.hooks : [];
-    return !hooks.some((h) => typeof h?.command === "string" && h.command.includes(HOOK_MARKER));
-  });
-  return { changed: out.hooks.PreToolUse.length !== before, settings: out };
+  const { removed, entries } = stripManagedHooks(out.hooks.PreToolUse);
+  out.hooks.PreToolUse = entries;
+  return { changed: removed, settings: out };
 }
 
 function upsertGeminiHook(settings, hookCommand) {
@@ -109,12 +169,8 @@ function upsertGeminiHook(settings, hookCommand) {
   if (!out.hooks || typeof out.hooks !== "object") out.hooks = {};
   if (!Array.isArray(out.hooks.BeforeTool)) out.hooks.BeforeTool = [];
 
-  const filtered = out.hooks.BeforeTool.filter((entry) => {
-    const hooks = Array.isArray(entry?.hooks) ? entry.hooks : [];
-    return !hooks.some((h) => typeof h?.command === "string" && h.command.includes(HOOK_MARKER));
-  });
-
-  filtered.push({
+  const { entries } = stripManagedHooks(out.hooks.BeforeTool);
+  entries.push({
     matcher: "delegate_to_agent|subagent|agent",
     sequential: true,
     hooks: [
@@ -127,19 +183,16 @@ function upsertGeminiHook(settings, hookCommand) {
       },
     ],
   });
-  out.hooks.BeforeTool = filtered;
+  out.hooks.BeforeTool = entries;
   return out;
 }
 
 function removeGeminiHook(settings) {
   const out = structuredClone(settings);
   if (!out.hooks || !Array.isArray(out.hooks.BeforeTool)) return { changed: false, settings: out };
-  const before = out.hooks.BeforeTool.length;
-  out.hooks.BeforeTool = out.hooks.BeforeTool.filter((entry) => {
-    const hooks = Array.isArray(entry?.hooks) ? entry.hooks : [];
-    return !hooks.some((h) => typeof h?.command === "string" && h.command.includes(HOOK_MARKER));
-  });
-  return { changed: out.hooks.BeforeTool.length !== before, settings: out };
+  const { removed, entries } = stripManagedHooks(out.hooks.BeforeTool);
+  out.hooks.BeforeTool = entries;
+  return { changed: removed, settings: out };
 }
 
 function upsertJsonMcpServer(obj) {
@@ -147,11 +200,14 @@ function upsertJsonMcpServer(obj) {
   if (!out.mcpServers || typeof out.mcpServers !== "object" || Array.isArray(out.mcpServers)) {
     out.mcpServers = {};
   }
+  if ("subagent-router" in out.mcpServers && !isManagedJsonMcpEntry(out.mcpServers["subagent-router"])) {
+    return { changed: false, skipped: true, data: out };
+  }
   out.mcpServers["subagent-router"] = {
     command: "npx",
     args: ["-y", "@malsa-dev/subagent-router", "mcp"],
   };
-  return out;
+  return { changed: true, skipped: false, data: out };
 }
 
 function removeJsonMcpServer(obj) {
@@ -159,8 +215,179 @@ function removeJsonMcpServer(obj) {
   if (!out.mcpServers || typeof out.mcpServers !== "object" || !("subagent-router" in out.mcpServers)) {
     return { changed: false, data: out };
   }
+  if (!isManagedJsonMcpEntry(out.mcpServers["subagent-router"])) {
+    return { changed: false, data: out };
+  }
   delete out.mcpServers["subagent-router"];
   return { changed: true, data: out };
+}
+
+function stripTomlInlineComment(line) {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inDouble) {
+      if (ch === "\\") {
+        i++;
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (ch === '"') inDouble = true;
+    else if (ch === "'") inSingle = true;
+    else if (ch === "#") return line.slice(0, i);
+  }
+  return line;
+}
+
+function parseTomlKeySegments(raw) {
+  const segments = [];
+  let i = 0;
+  const len = raw.length;
+  while (i < len) {
+    while (i < len && /\s/.test(raw[i])) i++;
+    if (i >= len) break;
+    let seg = "";
+    if (raw[i] === '"') {
+      i++;
+      while (i < len && raw[i] !== '"') {
+        if (raw[i] === "\\" && i + 1 < len) {
+          seg += raw[i + 1];
+          i += 2;
+        } else {
+          seg += raw[i++];
+        }
+      }
+      if (i >= len || raw[i] !== '"') return null;
+      i++;
+    } else if (raw[i] === "'") {
+      i++;
+      while (i < len && raw[i] !== "'") {
+        seg += raw[i++];
+      }
+      if (i >= len || raw[i] !== "'") return null;
+      i++;
+    } else {
+      const start = i;
+      while (i < len && /[A-Za-z0-9_-]/.test(raw[i])) i++;
+      if (i === start) return null;
+      seg = raw.slice(start, i);
+    }
+    segments.push(seg);
+    while (i < len && /\s/.test(raw[i])) i++;
+    if (i < len) {
+      if (raw[i] !== ".") return null;
+      i++;
+    }
+  }
+  return segments.length > 0 ? segments : null;
+}
+
+function hasCodexMcpServerConfig(tomlText, serverName = "subagent_router") {
+  let multiQuote = null; // '"""' | "'''"
+  let currentTable = [];
+  const lines = String(tomlText || "").replace(/^\uFEFF/, "").split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    let line = rawLine;
+    if (multiQuote) {
+      let idx = 0;
+      while (idx < line.length) {
+        if (multiQuote === '"""' && line[idx] === "\\") {
+          idx += 2;
+          continue;
+        }
+        if (line.startsWith(multiQuote, idx)) {
+          multiQuote = null;
+          line = line.slice(idx + 3);
+          break;
+        }
+        idx++;
+      }
+      if (multiQuote) continue;
+    }
+
+    const uncommented = stripTomlInlineComment(line).trim();
+    if (uncommented.startsWith("[") && !uncommented.startsWith("[[") && uncommented.endsWith("]")) {
+      const segs = parseTomlKeySegments(uncommented.slice(1, -1));
+      if (segs) {
+        currentTable = segs;
+        if (segs.length >= 2 && segs[0] === "mcp_servers" && segs[1] === serverName) {
+          return true;
+        }
+      }
+    } else if (currentTable.length === 1 && currentTable[0] === "mcp_servers") {
+      const eqIdx = uncommented.indexOf("=");
+      if (eqIdx !== -1) {
+        const lhs = parseTomlKeySegments(uncommented.slice(0, eqIdx));
+        if (lhs && lhs[0] === serverName) {
+          return true;
+        }
+      }
+    } else if (currentTable.length === 0) {
+      const eqIdx = uncommented.indexOf("=");
+      if (eqIdx !== -1) {
+        const lhs = parseTomlKeySegments(uncommented.slice(0, eqIdx));
+        if (lhs && lhs.length >= 2 && lhs[0] === "mcp_servers" && lhs[1] === serverName) {
+          return true;
+        }
+      }
+    }
+
+    // Track multiline string delimiters opened on this line.
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inDouble) {
+        if (ch === "\\") i++;
+        else if (ch === '"') inDouble = false;
+        continue;
+      }
+      if (inSingle) {
+        if (ch === "'") inSingle = false;
+        continue;
+      }
+      if (ch === "#") break;
+      if (line.startsWith('"""', i)) {
+        const closeIdx = findTomlMultilineClose(line, i + 3, '"""');
+        if (closeIdx === -1) {
+          multiQuote = '"""';
+          break;
+        }
+        i = closeIdx + 2;
+      } else if (line.startsWith("'''", i)) {
+        const closeIdx = findTomlMultilineClose(line, i + 3, "'''");
+        if (closeIdx === -1) {
+          multiQuote = "'''";
+          break;
+        }
+        i = closeIdx + 2;
+      } else if (ch === '"') {
+        inDouble = true;
+      } else if (ch === "'") {
+        inSingle = true;
+      }
+    }
+  }
+  return false;
+}
+
+function findTomlMultilineClose(line, startIdx, delim) {
+  for (let i = startIdx; i < line.length; i++) {
+    if (delim === '"""' && line[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (line.startsWith(delim, i)) return i;
+  }
+  return -1;
 }
 
 function buildCodexTomlMcpBlock() {
@@ -173,39 +400,65 @@ function buildCodexTomlMcpBlock() {
   ].join("\n");
 }
 
+function findManagedTomlSpan(existingToml) {
+  const startIdx = existingToml.indexOf(TOML_SECTION_START);
+  if (startIdx === -1) return null;
+  const endMarkerIdx = existingToml.indexOf(TOML_SECTION_END, startIdx + TOML_SECTION_START.length);
+  if (endMarkerIdx === -1) return null;
+  const endIdx = endMarkerIdx + TOML_SECTION_END.length;
+  return { startIdx, endIdx };
+}
+
 function upsertCodexTomlMcp(existingToml) {
   const block = buildCodexTomlMcpBlock();
-  const markerRe = new RegExp(
-    `${TOML_SECTION_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?${TOML_SECTION_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-    "m",
-  );
-  if (markerRe.test(existingToml)) {
-    return existingToml.replace(markerRe, block);
+  const span = findManagedTomlSpan(existingToml);
+  if (span) {
+    const content = existingToml.slice(0, span.startIdx) + block + existingToml.slice(span.endIdx);
+    return { changed: content !== existingToml, skipped: false, content };
   }
-  if (/^\s*\[mcp_servers\.subagent_router\]\s*$/m.test(existingToml)) {
-    return existingToml;
+  if (hasCodexMcpServerConfig(existingToml, "subagent_router")) {
+    return { changed: false, skipped: true, content: existingToml };
   }
-  const sep = existingToml.trim().length === 0 ? "" : existingToml.endsWith("\n") ? "\n" : "\n\n";
-  return `${existingToml}${sep}${block}\n`;
+  const sep =
+    existingToml.trim().length === 0
+      ? ""
+      : existingToml.endsWith("\n\n") || existingToml.endsWith("\r\n\r\n")
+        ? ""
+        : existingToml.endsWith("\n")
+          ? "\n"
+          : "\n\n";
+  return { changed: true, skipped: false, content: `${existingToml}${sep}${block}\n` };
 }
 
 function removeCodexTomlMcp(existingToml) {
-  const markerRe = new RegExp(
-    `\\n?${TOML_SECTION_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?${TOML_SECTION_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n?`,
-    "m",
-  );
-  if (!markerRe.test(existingToml)) {
+  const span = findManagedTomlSpan(existingToml);
+  if (!span) {
     return { changed: false, content: existingToml };
   }
-  const cleaned = existingToml.replace(markerRe, "\n").replace(/\n{3,}/g, "\n\n").trimStart();
-  return { changed: true, content: cleaned };
+  let before = existingToml.slice(0, span.startIdx);
+  let after = existingToml.slice(span.endIdx);
+  // Consume the single newline immediately terminating the managed block.
+  if (after.startsWith("\r\n")) after = after.slice(2);
+  else if (after.startsWith("\n")) after = after.slice(1);
+
+  if (before.length === 0) {
+    if (after.startsWith("\r\n")) after = after.slice(2);
+    else if (after.startsWith("\n")) after = after.slice(1);
+    return { changed: true, content: after };
+  }
+
+  // Strip at most the single separator blank line added directly before our block,
+  // leaving all user content (including multiline strings) completely untouched.
+  if (before.endsWith("\r\n\r\n")) {
+    before = before.slice(0, -2);
+  } else if (before.endsWith("\n\n")) {
+    before = before.slice(0, -1);
+  }
+  return { changed: true, content: `${before}${after}` };
 }
 
 export function installTargets(options = {}) {
-  const targets =
-    options.targets && options.targets.length > 0
-      ? options.targets
-      : ["claude", "codex", "gemini"];
+  const targets = normalizeTargets(options.targets);
   const scope = options.scope === "project" ? "project" : "user";
   const withHook = Boolean(options.withHook);
   const withMcp = Boolean(options.withMcp);
@@ -216,62 +469,117 @@ export function installTargets(options = {}) {
     throw new Error(`Bundled skill template missing: ${SKILL_SOURCE}`);
   }
   const skillContent = fs.readFileSync(SKILL_SOURCE, "utf8");
+
+  // Phase 1: Validate all inputs and build the complete write plan without mutating disk.
+  const plannedJson = new Map();
+  const plannedToml = new Map();
+  const ops = [];
   const actions = [];
 
+  function loadPlannedJson(filePath) {
+    if (plannedJson.has(filePath)) return plannedJson.get(filePath);
+    const parsed = readJsonSafe(filePath);
+    plannedJson.set(filePath, parsed);
+    return parsed;
+  }
+
   for (const target of targets) {
-    // 1. Install SKILL.md
+    // 1. Plan SKILL.md
     for (const dest of resolveSkillTargets(target, scope, options)) {
-      if (!dryRun) {
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, skillContent, "utf8");
-      }
-      actions.push({ target, kind: "skill", path: dest, dryRun });
+      const existed = fs.existsSync(dest);
+      const existingContent = existed ? fs.readFileSync(dest, "utf8") : null;
+      const needsBackup = existed && !isManagedSkillContent(existingContent);
+      ops.push({ type: needsBackup ? "writeWithBackup" : "write", path: dest, content: skillContent });
+      actions.push({ target, kind: "skill", path: dest, backedUp: needsBackup, dryRun });
     }
 
-    // 2. Optional Hook
+    // 2. Plan optional Hook
     if (withHook && (target === "claude" || target === "gemini")) {
       const settingsPath = path.join(resolveBaseDir(target, scope, options), "settings.json");
-      const current = readJsonSafe(settingsPath);
+      const current = loadPlannedJson(settingsPath);
       const hookCmd = buildHookCommand(target, hookMode);
       const updated =
         target === "claude"
           ? upsertClaudeHook(current, hookCmd)
           : upsertGeminiHook(current, hookCmd);
-      if (!dryRun) {
-        atomicWriteWithBackup(settingsPath, JSON.stringify(updated, null, 2) + "\n");
-      }
+      plannedJson.set(settingsPath, updated);
       actions.push({ target, kind: "hook", path: settingsPath, hookMode, dryRun });
     }
 
-    // 3. Optional MCP registration
+    // 3. Plan optional MCP registration
     if (withMcp) {
       if (target === "claude") {
         const mcpPath =
           scope === "project"
             ? path.join(options.cwd || process.cwd(), ".mcp.json")
             : path.join(options.homeDir || os.homedir(), ".claude.json");
-        const current = readJsonSafe(mcpPath);
-        const updated = upsertJsonMcpServer(current);
-        if (!dryRun) {
-          atomicWriteWithBackup(mcpPath, JSON.stringify(updated, null, 2) + "\n");
+        const current = loadPlannedJson(mcpPath);
+        const res = upsertJsonMcpServer(current);
+        if (res.changed) {
+          plannedJson.set(mcpPath, res.data);
         }
-        actions.push({ target, kind: "mcp", path: mcpPath, dryRun });
+        actions.push({
+          target,
+          kind: "mcp",
+          path: mcpPath,
+          skipped: res.skipped,
+          dryRun,
+        });
       } else if (target === "gemini") {
         const settingsPath = path.join(resolveBaseDir("gemini", scope, options), "settings.json");
-        const current = readJsonSafe(settingsPath);
-        const updated = upsertJsonMcpServer(current);
-        if (!dryRun) {
-          atomicWriteWithBackup(settingsPath, JSON.stringify(updated, null, 2) + "\n");
+        const current = loadPlannedJson(settingsPath);
+        const res = upsertJsonMcpServer(current);
+        if (res.changed) {
+          plannedJson.set(settingsPath, res.data);
         }
-        actions.push({ target, kind: "mcp", path: settingsPath, dryRun });
+        actions.push({
+          target,
+          kind: "mcp",
+          path: settingsPath,
+          skipped: res.skipped,
+          dryRun,
+        });
       } else if (target === "codex") {
         const tomlPath = path.join(resolveBaseDir("codex", scope, options), "config.toml");
-        const existing = fs.existsSync(tomlPath) ? fs.readFileSync(tomlPath, "utf8") : "";
-        const updated = upsertCodexTomlMcp(existing);
-        if (!dryRun) {
-          atomicWriteWithBackup(tomlPath, updated);
+        const existing = plannedToml.has(tomlPath)
+          ? plannedToml.get(tomlPath)
+          : fs.existsSync(tomlPath)
+            ? fs.readFileSync(tomlPath, "utf8")
+            : "";
+        const res = upsertCodexTomlMcp(existing);
+        if (res.changed) {
+          plannedToml.set(tomlPath, res.content);
         }
-        actions.push({ target, kind: "mcp", path: tomlPath, dryRun });
+        actions.push({
+          target,
+          kind: "mcp",
+          path: tomlPath,
+          skipped: res.skipped,
+          dryRun,
+        });
+      }
+    }
+  }
+
+  for (const [filePath, data] of plannedJson.entries()) {
+    const hasMutatingAction = actions.some(
+      (a) => a.path === filePath && (a.kind === "hook" || (a.kind === "mcp" && !a.skipped)),
+    );
+    if (hasMutatingAction) {
+      ops.push({ type: "writeWithBackup", path: filePath, content: JSON.stringify(data, null, 2) + "\n" });
+    }
+  }
+  for (const [filePath, content] of plannedToml.entries()) {
+    ops.push({ type: "writeWithBackup", path: filePath, content });
+  }
+
+  // Phase 2: Apply writes only after all validations succeed.
+  if (!dryRun) {
+    for (const op of ops) {
+      if (op.type === "writeWithBackup") {
+        atomicWriteWithBackup(op.path, op.content);
+      } else if (op.type === "write") {
+        atomicWriteFile(op.path, op.content);
       }
     }
   }
@@ -280,27 +588,28 @@ export function installTargets(options = {}) {
 }
 
 export function uninstallTargets(options = {}) {
-  const targets =
-    options.targets && options.targets.length > 0
-      ? options.targets
-      : ["claude", "codex", "gemini"];
+  const targets = normalizeTargets(options.targets);
   const scope = options.scope === "project" ? "project" : "user";
   const dryRun = Boolean(options.dryRun);
+
+  // Phase 1: Validate all target files and compute the removal/restoration plan.
+  const ops = [];
   const actions = [];
 
   for (const target of targets) {
     for (const dest of resolveSkillTargets(target, scope, options)) {
-      if (fs.existsSync(dest)) {
-        if (!dryRun) {
-          fs.unlinkSync(dest);
-          const dir = path.dirname(dest);
-          try {
-            if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-          } catch {
-            // Ignore non-empty dir.
-          }
-        }
-        actions.push({ target, kind: "skill", path: dest, removed: true, dryRun });
+      if (!fs.existsSync(dest)) continue;
+      const current = fs.readFileSync(dest, "utf8");
+      if (!isManagedSkillContent(current)) {
+        continue;
+      }
+      const backupPath = `${dest}${BACKUP_SUFFIX}`;
+      if (fs.existsSync(backupPath)) {
+        ops.push({ type: "restoreSkill", path: dest, backupPath });
+        actions.push({ target, kind: "skill", path: dest, removed: true, restored: true, dryRun });
+      } else {
+        ops.push({ type: "unlinkSkill", path: dest });
+        actions.push({ target, kind: "skill", path: dest, removed: true, restored: false, dryRun });
       }
     }
 
@@ -310,7 +619,7 @@ export function uninstallTargets(options = {}) {
         const current = readJsonSafe(settingsPath);
         const res = removeClaudeHook(current);
         if (res.changed) {
-          if (!dryRun) atomicWriteWithBackup(settingsPath, JSON.stringify(res.settings, null, 2) + "\n");
+          ops.push({ type: "writeWithBackup", path: settingsPath, content: JSON.stringify(res.settings, null, 2) + "\n" });
           actions.push({ target, kind: "hook", path: settingsPath, removed: true, dryRun });
         }
       }
@@ -322,7 +631,7 @@ export function uninstallTargets(options = {}) {
         const current = readJsonSafe(mcpPath);
         const res = removeJsonMcpServer(current);
         if (res.changed) {
-          if (!dryRun) atomicWriteWithBackup(mcpPath, JSON.stringify(res.data, null, 2) + "\n");
+          ops.push({ type: "writeWithBackup", path: mcpPath, content: JSON.stringify(res.data, null, 2) + "\n" });
           actions.push({ target, kind: "mcp", path: mcpPath, removed: true, dryRun });
         }
       }
@@ -334,7 +643,7 @@ export function uninstallTargets(options = {}) {
         current = hookRes.settings;
         const mcpRes = removeJsonMcpServer(current);
         if (hookRes.changed || mcpRes.changed) {
-          if (!dryRun) atomicWriteWithBackup(settingsPath, JSON.stringify(mcpRes.data, null, 2) + "\n");
+          ops.push({ type: "writeWithBackup", path: settingsPath, content: JSON.stringify(mcpRes.data, null, 2) + "\n" });
           actions.push({
             target,
             kind: hookRes.changed && mcpRes.changed ? "hook+mcp" : hookRes.changed ? "hook" : "mcp",
@@ -350,9 +659,30 @@ export function uninstallTargets(options = {}) {
         const existing = fs.readFileSync(tomlPath, "utf8");
         const res = removeCodexTomlMcp(existing);
         if (res.changed) {
-          if (!dryRun) atomicWriteWithBackup(tomlPath, res.content);
+          ops.push({ type: "writeWithBackup", path: tomlPath, content: res.content });
           actions.push({ target, kind: "mcp", path: tomlPath, removed: true, dryRun });
         }
+      }
+    }
+  }
+
+  // Phase 2: Apply mutations only after every file parsed cleanly.
+  if (!dryRun) {
+    for (const op of ops) {
+      if (op.type === "restoreSkill") {
+        const original = fs.readFileSync(op.backupPath, "utf8");
+        atomicWriteFile(op.path, original);
+        fs.unlinkSync(op.backupPath);
+      } else if (op.type === "unlinkSkill") {
+        fs.unlinkSync(op.path);
+        const dir = path.dirname(op.path);
+        try {
+          if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+        } catch {
+          // Ignore non-empty dir.
+        }
+      } else if (op.type === "writeWithBackup") {
+        atomicWriteWithBackup(op.path, op.content);
       }
     }
   }
@@ -363,9 +693,16 @@ export function uninstallTargets(options = {}) {
 export function inspectInstallStatus(options = {}) {
   const scope = options.scope === "project" ? "project" : "user";
   const status = {};
-  for (const target of ["claude", "codex", "gemini"]) {
+  for (const target of VALID_TARGETS) {
     const skillPaths = resolveSkillTargets(target, scope, options);
-    const skillInstalled = skillPaths.some((p) => fs.existsSync(p));
+    const skillInstalled = skillPaths.some((p) => {
+      if (!fs.existsSync(p)) return false;
+      try {
+        return isManagedSkillContent(fs.readFileSync(p, "utf8"));
+      } catch {
+        return false;
+      }
+    });
     let hookInstalled = false;
     let mcpInstalled = false;
 
@@ -375,7 +712,7 @@ export function inspectInstallStatus(options = {}) {
         try {
           const s = readJsonSafe(settingsPath);
           hookInstalled = Boolean(
-            s.hooks?.PreToolUse?.some((e) => e?.hooks?.some((h) => String(h?.command || "").includes(HOOK_MARKER))),
+            s.hooks?.PreToolUse?.some((e) => Array.isArray(e?.hooks) && e.hooks.some((h) => isManagedHookItem(h))),
           );
         } catch {}
       }
@@ -395,7 +732,7 @@ export function inspectInstallStatus(options = {}) {
         try {
           const s = readJsonSafe(settingsPath);
           hookInstalled = Boolean(
-            s.hooks?.BeforeTool?.some((e) => e?.hooks?.some((h) => String(h?.command || "").includes(HOOK_MARKER))),
+            s.hooks?.BeforeTool?.some((e) => Array.isArray(e?.hooks) && e.hooks.some((h) => isManagedHookItem(h))),
           );
           mcpInstalled = Boolean(s.mcpServers?.["subagent-router"]);
         } catch {}
@@ -404,7 +741,7 @@ export function inspectInstallStatus(options = {}) {
       const tomlPath = path.join(resolveBaseDir("codex", scope, options), "config.toml");
       if (fs.existsSync(tomlPath)) {
         const text = fs.readFileSync(tomlPath, "utf8");
-        mcpInstalled = text.includes("[mcp_servers.subagent_router]");
+        mcpInstalled = hasCodexMcpServerConfig(text, "subagent_router");
       }
     }
 

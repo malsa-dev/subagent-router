@@ -97,7 +97,7 @@ export function computeStats(events) {
     if (typeof ev.baselineRelativeCost === "number" && Number.isFinite(ev.baselineRelativeCost)) {
       totalBaseline += ev.baselineRelativeCost;
     }
-    if (typeof ev.inputTokens === "number" && Number.isFinite(ev.inputTokens)) {
+    if (src === "decisions" && typeof ev.inputTokens === "number" && Number.isFinite(ev.inputTokens)) {
       totalInputTokens += ev.inputTokens;
     }
     if (src === "decisions" && typeof ev.latencyMs === "number" && ev.latencyMs > 0) {

@@ -5,6 +5,15 @@ import { detectInstalledProviders } from "./runner.mjs";
 
 const CLAUDE_SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
 const GEMINI_SUBAGENT_TOOLS = new Set(["delegate_to_agent", "subagent", "agent", "task"]);
+const SELF_ROUTER_TOOLS = new Set(["route_subagent", "run_subagent", "router_stats"]);
+
+function isSelfRouterTool(toolName) {
+  const lower = String(toolName || "").trim().toLowerCase();
+  if (!lower) return false;
+  if (SELF_ROUTER_TOOLS.has(lower)) return true;
+  const lastSegment = lower.split(/__|[:/.]+/).filter(Boolean).pop();
+  return Boolean(lastSegment && SELF_ROUTER_TOOLS.has(lastSegment));
+}
 
 function extractTaskFromToolInput(toolInput) {
   if (!toolInput || typeof toolInput !== "object") return { task: "", title: "", role: "" };
@@ -50,6 +59,10 @@ export async function evaluateHookPayload(payload, options = {}) {
   const toolName = String(payload.tool_name || payload.toolName || "").trim();
   const toolInput = payload.tool_input || payload.toolInput || payload.input || {};
 
+  if (isSelfRouterTool(toolName)) {
+    return { action: "allow", exitCode: 0, output: null, route: null };
+  }
+
   if (harness === "claude") {
     if (!CLAUDE_SUBAGENT_TOOLS.has(toolName)) {
       return { action: "allow", exitCode: 0, output: null, route: null };
@@ -80,7 +93,9 @@ export async function evaluateHookPayload(payload, options = {}) {
       config,
       stateDir,
       offline: options.offline,
+      noCache: options.noCache,
       apiKey: options.apiKey,
+      apiKeyFile: options.apiKeyFile,
       env: options.env,
       fetchImpl: options.fetchImpl,
     },

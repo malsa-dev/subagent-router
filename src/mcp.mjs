@@ -81,7 +81,17 @@ export const MCP_TOOLS = Object.freeze([
 ]);
 
 export function createMcpHandler(options = {}) {
-  const { config, stateDir, version = "0.1.0", env = process.env, fetchImpl } = options;
+  const {
+    config,
+    stateDir,
+    version = "0.1.0",
+    env = process.env,
+    fetchImpl,
+    offline = false,
+    noCache = false,
+    apiKey,
+    apiKeyFile,
+  } = options;
   const inFlightCounts = new Map();
 
   function incInFlight(provider) {
@@ -159,7 +169,7 @@ export function createMcpHandler(options = {}) {
 
           const classification = await classifyTask(
             { task, title: args.title, role: args.role },
-            { config, stateDir, env, fetchImpl },
+            { config, stateDir, env, fetchImpl, offline, noCache, apiKey, apiKeyFile },
           );
 
           const route = selectRoute({
@@ -168,6 +178,7 @@ export function createMcpHandler(options = {}) {
             harness: args.harness || config.defaultHarness,
             providers: args.providers,
             availableProviders,
+            preferInstalled: toolName === "run_subagent",
             strategy: args.strategy || config.strategy,
             preferProvider: args.preferProvider,
             inFlightCounts,
@@ -259,10 +270,10 @@ export function startMcpStdioServer(options = {}) {
   let buffer = Buffer.alloc(0);
   let framing = null; // "content-length" | "ndjson"
 
-  function writeResponse(payload) {
+  function writeResponse(payload, responseFraming) {
     if (!payload) return;
     const json = JSON.stringify(payload);
-    if (framing === "content-length") {
+    if ((responseFraming || framing) === "content-length") {
       const bytes = Buffer.byteLength(json, "utf8");
       output.write(`Content-Length: ${bytes}\r\n\r\n${json}`);
     } else {
@@ -270,23 +281,44 @@ export function startMcpStdioServer(options = {}) {
     }
   }
 
-  async function dispatchRaw(rawJson) {
+  async function dispatchRaw(rawJson, responseFraming) {
     let parsed;
     try {
       parsed = JSON.parse(rawJson);
     } catch {
-      writeResponse({
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: -32700, message: "Parse error" },
-      });
+      writeResponse(
+        {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error" },
+        },
+        responseFraming,
+      );
       return;
     }
     const resp = await handleMessage(parsed);
-    if (resp) writeResponse(resp);
+    if (resp) writeResponse(resp, responseFraming);
   }
 
-  let processing = Promise.resolve();
+  const pending = new Set();
+
+  function scheduleDispatch(rawJson, responseFraming) {
+    const task = dispatchRaw(rawJson, responseFraming)
+      .catch((err) => {
+        writeResponse(
+          {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32603, message: err?.message || "Internal error" },
+          },
+          responseFraming,
+        );
+      })
+      .finally(() => {
+        pending.delete(task);
+      });
+    pending.add(task);
+  }
 
   function drainBuffer() {
     while (buffer.length > 0) {
@@ -317,7 +349,7 @@ export function startMcpStdioServer(options = {}) {
 
         const bodyText = buffer.subarray(bodyStart, bodyStart + contentLen).toString("utf8");
         buffer = buffer.subarray(bodyStart + contentLen);
-        processing = processing.then(() => dispatchRaw(bodyText));
+        scheduleDispatch(bodyText, "content-length");
         continue;
       }
 
@@ -328,7 +360,7 @@ export function startMcpStdioServer(options = {}) {
       const line = buffer.subarray(0, nlIdx).toString("utf8").trim();
       buffer = buffer.subarray(nlIdx + 1);
       if (line) {
-        processing = processing.then(() => dispatchRaw(line));
+        scheduleDispatch(line, framing);
       }
     }
   }
@@ -340,7 +372,7 @@ export function startMcpStdioServer(options = {}) {
 
   return new Promise((resolvePromise) => {
     input.on("end", () => {
-      processing.finally(() => resolvePromise());
+      Promise.allSettled([...pending]).then(() => resolvePromise());
     });
   });
 }

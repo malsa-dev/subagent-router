@@ -135,6 +135,7 @@ You can also override the `models` array to plug in custom model IDs, tiers (`li
 - **No live provider quota telemetry in standalone CLI mode:** Unlike an integrated IDE/orchestrator backend, standalone CLIs do not expose official real-time subscription quota percentages locally. Routing optimizes by task difficulty, task kind, deep-reasoning probability, strategy preset, and in-flight MCP concurrency.
 - **Estimated cost savings:** Savings percentages are computed from configurable `relativeCost` weights against each pool's frontier tier (relative units, not live billing invoice reads).
 - **Gemini CLI read-only enforcement:** `claude` uses `--permission-mode plan --tools Read,Glob,Grep` and `codex` uses `--sandbox read-only`; `gemini` CLI headless mode receives an explicit read-only instruction (no auto-approve flags are passed).
+- **Lock-free best-effort disk cache:** The classification TTL cache (`~/.subagent-router/cache.json`) is intentionally lock-free for zero-overhead startup; heavy concurrent CLI writes may occasionally overwrite a peer's recent entry and incur a harmless cache miss on the next call.
 - **Guardrail threat model:** Designed as a workflow routing and cost-optimization helper for cooperative coding agents, not an OS-level security sandbox.
 
 ## License

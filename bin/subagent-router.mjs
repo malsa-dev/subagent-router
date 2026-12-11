@@ -177,25 +177,33 @@ async function readStdinText() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function parseProviderList(raw) {
-  if (!raw) return undefined;
+function parseProviderList(raw, flagName = "--providers") {
+  if (raw === undefined) return undefined;
   const list = String(raw)
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+  if (list.length === 0) {
+    throw new Error(`Invalid ${flagName} value '${raw}'. Specify at least one of: ${VALID_PROVIDERS.join(", ")}`);
+  }
+  const unique = [];
   for (const p of list) {
     if (!VALID_PROVIDERS.includes(p)) {
       throw new Error(`Invalid provider '${p}'. Valid providers: ${VALID_PROVIDERS.join(", ")}`);
     }
+    if (!unique.includes(p)) unique.push(p);
   }
-  return list;
+  return unique;
 }
 
 function parseTargets(raw) {
-  if (!raw || String(raw).trim().toLowerCase() === "all") {
+  if (raw === undefined) {
     return [...VALID_PROVIDERS];
   }
-  return parseProviderList(raw);
+  if (String(raw).trim().toLowerCase() === "all") {
+    return [...VALID_PROVIDERS];
+  }
+  return parseProviderList(raw, "--target");
 }
 
 function formatRouteText(route) {
@@ -333,6 +341,7 @@ async function main() {
       harness: flags["--harness"] || config.defaultHarness,
       providers: parseProviderList(flags["--providers"]),
       availableProviders,
+      preferInstalled: true,
       strategy: flags["--strategy"] || config.strategy,
       preferProvider: flags["--prefer"],
     });
@@ -378,7 +387,14 @@ async function main() {
   }
 
   if (command === "mcp") {
-    await startMcpStdioServer({ config, stateDir, version: PKG.version });
+    await startMcpStdioServer({
+      config,
+      stateDir,
+      version: PKG.version,
+      offline: Boolean(flags["--offline"]),
+      noCache: Boolean(flags["--no-cache"]),
+      apiKeyFile: flags["--api-key-file"],
+    });
     return;
   }
 
@@ -400,6 +416,7 @@ async function main() {
       crossProvider: flags["--cross-provider"] ? true : undefined,
       strategy: flags["--strategy"] || config.strategy,
       offline: Boolean(flags["--offline"]),
+      noCache: Boolean(flags["--no-cache"]),
       apiKeyFile: flags["--api-key-file"],
     });
     if (result.output) {

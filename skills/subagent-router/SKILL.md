@@ -49,3 +49,5 @@ npx -y @malsa-dev/subagent-router run --harness multi "<task description>"
 ## Override rule
 
 If the user explicitly requests a specific model or provider, honor the user's choice and bypass the router.
+
+<!-- managed-by: @malsa-dev/subagent-router -->

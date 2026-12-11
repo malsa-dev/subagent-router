@@ -79,9 +79,20 @@ export function selectEffort(model, classification, strategy = "balanced") {
   return allowed[0];
 }
 
-function resolveAllowedProviders({ harness, providers, availableProviders, config }) {
+function resolveAllowedProviders({ harness, providers, availableProviders, preferInstalled = false, config }) {
+  const installedSet = Array.isArray(availableProviders)
+    ? new Set(availableProviders.map((p) => String(p).trim().toLowerCase()).filter(Boolean))
+    : null;
+
   if (Array.isArray(providers) && providers.length > 0) {
-    return new Set(providers.map((p) => String(p).trim().toLowerCase()).filter(Boolean));
+    const explicit = [...new Set(providers.map((p) => String(p).trim().toLowerCase()).filter(Boolean))];
+    if (preferInstalled && installedSet && installedSet.size > 0) {
+      const installedExplicit = explicit.filter((p) => installedSet.has(p));
+      if (installedExplicit.length > 0) {
+        return new Set(installedExplicit);
+      }
+    }
+    return new Set(explicit);
   }
 
   const effectiveHarness = harness || config.defaultHarness || "auto";
@@ -93,25 +104,32 @@ function resolveAllowedProviders({ harness, providers, availableProviders, confi
     return new Set([effectiveHarness]);
   }
 
+  const providerEntries = Object.entries(config.providers || {});
+  const hasProviderConfig = providerEntries.length > 0;
   const enabledInConfig = new Set(
-    Object.entries(config.providers || {})
+    providerEntries
       .filter(([, cfg]) => cfg && cfg.enabled !== false)
       .map(([name]) => name.toLowerCase()),
   );
 
-  if (effectiveHarness === "auto" && Array.isArray(availableProviders) && availableProviders.length > 0) {
-    const intersection = availableProviders
-      .map((p) => p.toLowerCase())
-      .filter((p) => enabledInConfig.size === 0 || enabledInConfig.has(p));
+  if (hasProviderConfig && enabledInConfig.size === 0) {
+    throw new Error(
+      "All configured providers are disabled. Enable at least one provider in config or pass --harness / --providers.",
+    );
+  }
+
+  const basePool = hasProviderConfig
+    ? enabledInConfig
+    : new Set((config.models || []).map((m) => m.provider.toLowerCase()));
+
+  if ((effectiveHarness === "auto" || preferInstalled) && installedSet && installedSet.size > 0) {
+    const intersection = [...installedSet].filter((p) => basePool.has(p));
     if (intersection.length > 0) {
       return new Set(intersection);
     }
   }
 
-  if (enabledInConfig.size > 0) {
-    return enabledInConfig;
-  }
-  return new Set(config.models.map((m) => m.provider.toLowerCase()));
+  return basePool;
 }
 
 export function selectRoute(options) {
@@ -121,6 +139,7 @@ export function selectRoute(options) {
     harness,
     providers,
     availableProviders,
+    preferInstalled = false,
     strategy: requestedStrategy,
     preferProvider,
     inFlightCounts,
@@ -135,6 +154,7 @@ export function selectRoute(options) {
     harness,
     providers,
     availableProviders,
+    preferInstalled,
     config,
   });
 

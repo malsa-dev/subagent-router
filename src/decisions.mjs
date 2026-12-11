@@ -211,12 +211,17 @@ function readDiskCache(cacheFile) {
 
 function writeDiskCache(cacheFile, entries) {
   if (!cacheFile) return;
+  const tmpPath = `${cacheFile}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
   try {
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-    const tmpPath = `${cacheFile}.tmp-${process.pid}-${Date.now()}`;
     fs.writeFileSync(tmpPath, JSON.stringify(entries), "utf8");
     fs.renameSync(tmpPath, cacheFile);
   } catch {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore temp cleanup errors.
+    }
     // Cache writes are best-effort and must never break routing.
   }
 }
@@ -225,14 +230,14 @@ function getCachedClassification(hash, ttlMs, cacheFile, now) {
   if (ttlMs <= 0) return null;
   const mem = memoryCache.get(hash);
   if (mem && mem.expiresAt > now) {
-    return { ...mem.value, source: "cache", latencyMs: 0 };
+    return { ...mem.value, source: "cache", latencyMs: 0, inputTokens: 0 };
   }
   if (cacheFile) {
     const disk = readDiskCache(cacheFile);
     const entry = disk[hash];
     if (entry && typeof entry.expiresAt === "number" && entry.expiresAt > now && entry.value) {
       memoryCache.set(hash, entry);
-      return { ...entry.value, source: "cache", latencyMs: 0 };
+      return { ...entry.value, source: "cache", latencyMs: 0, inputTokens: 0 };
     }
   }
   return null;
