@@ -1,0 +1,55 @@
+{
+  "name": "@malsa-dev/subagent-router",
+  "version": "0.1.0",
+  "description": "Zero-dependency multi-harness subagent router powered by Google Gemini Decision 1 (zero output tokens, ~200ms) with offline heuristic fallback across Claude Code, OpenAI Codex CLI, and Google Gemini CLI.",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "author": "Malsa Dev <contact@malsastudio.kro.kr>",
+  "homepage": "https://github.com/malsa-dev/subagent-router#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/malsa-dev/subagent-router.git"
+  },
+  "bugs": {
+    "url": "https://github.com/malsa-dev/subagent-router/issues"
+  },
+  "keywords": [
+    "subagent",
+    "model-router",
+    "gemini-decision-1",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "mcp",
+    "hooks",
+    "skill",
+    "coding-agent",
+    "cost-optimization",
+    "cli"
+  ],
+  "bin": {
+    "subagent-router": "./bin/subagent-router.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "skills/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "doctor": "node ./bin/subagent-router.mjs doctor",
+    "bench": "node ./bin/subagent-router.mjs bench"
+  }
+}
