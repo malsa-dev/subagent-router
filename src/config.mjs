@@ -19,7 +19,7 @@ export const VALID_TASK_KINDS = Object.freeze([
 export const VALID_SANDBOXES = Object.freeze(["read-only", "workspace-write"]);
 
 export const DEFAULT_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
-export const DEFAULT_DECISIONS_MODEL = "gemini-decision-1";
+export const DEFAULT_DECISIONS_MODEL = "gemini-decision-2";
 
 export const DEFAULT_MODELS = Object.freeze([
   // Claude Code (aliases resolve to latest Haiku / Sonnet / Opus in Claude Code)

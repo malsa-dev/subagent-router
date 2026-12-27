@@ -1,13 +1,13 @@
 ---
 name: subagent-router
-description: Route delegated subagent tasks to the optimal model and reasoning effort across Claude Code, OpenAI Codex CLI, and Google Gemini CLI using Google Gemini Decision 1 (~200ms, zero output tokens) with offline heuristic fallback. Use before spawning any subagent or when delegating work across providers.
+description: Route delegated subagent tasks to the optimal model and reasoning effort across Claude Code, OpenAI Codex CLI, and Google Gemini CLI using Google Gemini Decision 2 (~200ms, zero output tokens) with offline heuristic fallback. Use before spawning any subagent or when delegating work across providers.
 user-invocable: true
 argument-hint: "[--harness auto|multi|claude|codex|gemini] [--strategy balanced|cost-saver|quality-first] <task>"
 ---
 
 # subagent-router
 
-Stop burning frontier quota (Opus / Astra / Pro) on trivial greps, status checks, and file summaries. Classify each subagent task in ~200ms with zero output tokens (`gemini-decision-1`)—or 0ms offline heuristics—and pick the right model and effort tier automatically.
+Stop burning frontier quota (Opus / Astra / Pro) on trivial greps, status checks, and file summaries. Classify each subagent task in ~200ms with zero output tokens (`gemini-decision-2`)—or 0ms offline heuristics—and pick the right model and effort tier automatically.
 
 ## When to use
 

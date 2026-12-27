@@ -369,6 +369,7 @@ export async function classifyTask(input, options = {}) {
       difficultyProb: difficultyProb !== null ? Math.round(difficultyProb * 1000) / 1000 : null,
       taskKindProb: taskKindProb !== null ? Math.round(taskKindProb * 1000) / 1000 : null,
       source: "decisions",
+      model,
       latencyMs,
       inputTokens,
       fallbackReason: null,

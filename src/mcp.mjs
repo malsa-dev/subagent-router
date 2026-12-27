@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { VALID_HARNESSES, VALID_SANDBOXES, VALID_STRATEGIES } from "./config.mjs";
 import { classifyTask } from "./decisions.mjs";
 import { computeStats, readRouteHistory, recordRouteEvent } from "./history.mjs";
@@ -5,12 +6,15 @@ import { selectRoute } from "./router.mjs";
 import { detectInstalledProviders, runRoutedSubagent } from "./runner.mjs";
 
 const PROTOCOL_VERSION = "2024-11-05";
+const PACKAGE_VERSION = JSON.parse(
+  fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).version;
 
 export const MCP_TOOLS = Object.freeze([
   {
     name: "route_subagent",
     description:
-      "Classify a subagent task with Google Gemini Decision 1 (zero output tokens, ~200ms, offline heuristic fallback) " +
+      "Classify a subagent task with Google Gemini Decision 2 (zero output tokens, ~200ms, offline heuristic fallback) " +
       "and return the optimal provider, model, and reasoning effort across Claude Code, OpenAI Codex CLI, and Google Gemini CLI.",
     inputSchema: {
       type: "object",
@@ -84,7 +88,7 @@ export function createMcpHandler(options = {}) {
   const {
     config,
     stateDir,
-    version = "0.1.0",
+    version = PACKAGE_VERSION,
     env = process.env,
     fetchImpl,
     offline = false,

@@ -1,14 +1,14 @@
 # @malsa-dev/subagent-router
 
-Zero-dependency multi-harness subagent router powered by **Google Gemini Decision 1** (`gemini-decision-1`, **zero output tokens**, single forward pass) with **0 ms offline heuristic fallback** across **Claude Code**, **OpenAI Codex CLI**, and **Google Gemini CLI**.
+Zero-dependency multi-harness subagent router powered by **Google Gemini Decision 2** (`gemini-decision-2`, **zero output tokens**, single forward pass) with **0 ms offline heuristic fallback** across **Claude Code**, **OpenAI Codex CLI**, and **Google Gemini CLI**.
 
 Stop burning frontier quota (Opus / Astra / Pro) on trivial file counts, greps, and summaries—while automatically escalating race-condition debugging, security audits, and cross-module refactors to frontier models with high reasoning effort.
 
-## Why Gemini Decision 1?
+## Why Gemini Decision 2?
 
 Most subagent routers either rely solely on fragile regexes or call a generative LLM to pick a model (paying output tokens, waiting 1–3 s, and parsing free-form JSON).
 
-**`gemini-decision-1`** (`POST /v1beta/decisions`) evaluates closed-set questions in a **single prefill pass with zero output tokens** and returns calibrated probabilities:
+**`gemini-decision-2`** (`POST /v1beta/decisions`) evaluates closed-set questions in a **single prefill pass with zero output tokens** and returns calibrated probabilities:
 
 - **Cost:** Free tier on Google AI Studio; paid tier is **$0.10 / 1M input tokens, $0 output tokens** (~$0.00006 per route).
 - **Offline resilience:** No API key, network outage, or timeout? Automatically falls back to a 0 ms deterministic heuristic classifier—never breaks your coding agent.
@@ -20,10 +20,10 @@ Measured with `npx @malsa-dev/subagent-router bench` on the built-in 40-task cod
 
 | Mode | Classifier | Tier Accuracy | Avg / P95 Latency | Decisions API Cost (40 tasks) | Est. Savings vs Always-Frontier |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `claude` (balanced) | `gemini-decision-1` | **37/40 (92.5%)** | 582 ms / 875 ms | $0.0024 paid ($0 free tier, 0 out tokens) | **62.7%** (`haiku` 19 · `sonnet` 11 · `opus` 10) |
-| `codex` (balanced) | `gemini-decision-1` | **36/40 (90.0%)** | 479 ms / 840 ms | $0.0024 paid ($0 free tier, 0 out tokens) | **61.0%** (`gpt-6-luna` 19 · `gpt-6.2-sol` 10 · `gpt-6.2-astra` 11) |
-| `gemini` (balanced) | `gemini-decision-1` | **36/40 (90.0%)** | 425 ms / 631 ms | $0.0024 paid ($0 free tier, 0 out tokens) | **65.1%** (`3.1-flash-lite` 19 · `3.8-flash` 10 · `3.1-pro` 11) |
-| `multi` (cross-provider) | `gemini-decision-1` | **36/40 (90.0%)** | 439 ms / 624 ms | $0.0024 paid ($0 free tier, 0 out tokens) | **63.2%** (spread across Gemini · Codex · Claude) |
+| `claude` (balanced) | `gemini-decision-2` | **36/40 (90.0%)** | 201 ms / 338 ms | $0.0024 est. ($0 free tier, 0 out tokens) | **63.3%** (`haiku` 20, `sonnet` 10, `opus` 10) |
+| `codex` (balanced) | `gemini-decision-2` | **36/40 (90.0%)** | 188 ms / 216 ms | $0.0024 est. ($0 free tier, 0 out tokens) | **65.0%** (`gpt-6-luna` 20, `gpt-6.2-sol` 11, `gpt-6.2-astra` 9) |
+| `gemini` (balanced) | `gemini-decision-2` | **36/40 (90.0%)** | 206 ms / 326 ms | $0.0024 est. ($0 free tier, 0 out tokens) | **67.5%** (`3.1-flash-lite` 20, `3.8-flash` 10, `3.1-pro` 10) |
+| `multi` (cross-provider) | `gemini-decision-2` | **36/40 (90.0%)** | 212 ms / 347 ms | $0.0024 est. ($0 free tier, 0 out tokens) | **65.3%** (spread across Gemini, Codex, Claude) |
 | `claude` (`--offline`) | 0 ms heuristic | 36/40 (90.0%) | 0 ms / 0 ms | $0 | 59.7% |
 
 > Reproduce on your own machine: `GEMINI_API_KEY=... npx @malsa-dev/subagent-router bench --harness multi`
@@ -31,7 +31,7 @@ Measured with `npx @malsa-dev/subagent-router bench` on the built-in 40-task cod
 ## Quick Start
 
 ```bash
-# Optional: enable Gemini Decision 1 (free key from Google AI Studio; omit to use 0ms heuristic fallback)
+# Optional: enable Gemini Decision 2 (free key from Google AI Studio; omit to use 0ms heuristic fallback)
 export GEMINI_API_KEY="your-key"
 
 # 1. Check installed CLIs and test Decisions API connectivity
@@ -106,7 +106,7 @@ Override defaults in `~/.subagent-router/config.json` (global) or `.subagent-rou
   "defaultHarness": "auto",
   "decisions": {
     "enabled": true,
-    "model": "gemini-decision-1",
+    "model": "gemini-decision-2",
     "timeoutMs": 6000,
     "cacheTtlMs": 300000
   },

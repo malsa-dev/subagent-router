@@ -506,7 +506,7 @@ test("hook & stats: Gemini hook allows self MCP tools, hook respects --api-key-f
     assert.equal(hookCli.status, 0, hookCli.stderr);
     assert.equal(mock.getHits(), 1);
     const hookOut = JSON.parse(hookCli.stdout);
-    assert.match(hookOut.hookSpecificOutput.permissionDecisionReason, /gemini-decision-1/);
+    assert.match(hookOut.hookSpecificOutput.permissionDecisionReason, /gemini-decision-2/);
 
     // 3. Cached route does not double-count Decisions API tokens or paid USD
     const statsStateDir = path.join(dir, "stats-state");
@@ -560,6 +560,41 @@ test("hook & stats: Gemini hook allows self MCP tools, hook respects --api-key-f
       { provider: "claude", model: "haiku", tier: "light", source: "cache", inputTokens: 1000, latencyMs: 0 },
     ]);
     assert.equal(legacyStats.totalDecisionInputTokens, 1000);
+  } finally {
+    await mock.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bench: --api-key-file forwards key to Decisions API instead of falling back to heuristic", async () => {
+  const dir = makeTempDir("sr-benchkey-");
+  const mock = await startMockDecisionsServer(500);
+  try {
+    const keyFile = path.join(dir, "key.txt");
+    fs.writeFileSync(keyFile, "bench-file-secret-key\n", "utf8");
+    const cfgPath = path.join(dir, "config.json");
+    fs.writeFileSync(cfgPath, JSON.stringify({ decisions: { endpoint: mock.endpoint } }), "utf8");
+
+    const benchCli = await runCliAsync([
+      "bench",
+      "--harness",
+      "claude",
+      "--limit",
+      "2",
+      "--concurrency",
+      "2",
+      "--config",
+      cfgPath,
+      "--api-key-file",
+      keyFile,
+      "--json",
+    ]);
+    assert.equal(benchCli.status, 0, benchCli.stderr);
+    const report = JSON.parse(benchCli.stdout);
+    assert.equal(report.totalTasks, 2);
+    assert.equal(report.decisionsCount, 2);
+    assert.equal(report.heuristicCount, 0);
+    assert.equal(mock.getHits(), 2);
   } finally {
     await mock.close();
     fs.rmSync(dir, { recursive: true, force: true });

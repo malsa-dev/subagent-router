@@ -124,7 +124,7 @@ export async function evaluateHookPayload(payload, options = {}) {
 
   const sourceTag =
     classification.source === "decisions"
-      ? `gemini-decision-1, ${classification.latencyMs}ms`
+      ? `${classification.model || "gemini-decision-2"}, ${classification.latencyMs}ms`
       : classification.source === "cache"
         ? "cached decision, 0ms"
         : `heuristic fallback (${classification.fallbackReason || "offline"})`;

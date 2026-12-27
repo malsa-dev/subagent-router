@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const BIN = path.join(ROOT, "bin", "subagent-router.mjs");
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
 
 function runCli(args, options = {}) {
   const env = { ...process.env, ...(options.env || {}) };
@@ -35,7 +36,7 @@ test("cli: version, help, route, run --dry-run, hook, init/uninstall, stats, ben
   try {
     const ver = runCli(["--version"]);
     assert.equal(ver.status, 0);
-    assert.equal(ver.stdout.trim(), "0.1.0");
+    assert.equal(ver.stdout.trim(), PKG_VERSION);
 
     const help = runCli(["--help"]);
     assert.equal(help.status, 0);

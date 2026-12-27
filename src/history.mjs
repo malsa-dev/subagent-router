@@ -117,7 +117,7 @@ export function computeStats(events) {
 
   const estimatedSavingsPercent =
     totalBaseline > 0 ? Math.max(0, Math.round((1 - totalCost / totalBaseline) * 1000) / 10) : 0;
-  // Paid-tier Gemini Decision 1 rate is $0.10 per 1M input tokens ($0 output tokens); free tier is $0.
+  // Paid-tier Gemini Decisions API baseline rate ($0.10 per 1M input tokens, $0 output tokens); free tier is $0.
   const estimatedDecisionsPaidUsd = Math.round((totalInputTokens / 1_000_000) * 0.1 * 1_000_000) / 1_000_000;
 
   return {

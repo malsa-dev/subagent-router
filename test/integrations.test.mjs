@@ -190,9 +190,11 @@ test("mcp: handler tools + both NDJSON and Content-Length stdio framing", async 
   const stateDir = makeTempDir();
 
   try {
-    const handler = createMcpHandler({ config: cfg, stateDir, version: "0.1.0", env: {} });
+    const pkgVersion = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+    const handler = createMcpHandler({ config: cfg, stateDir, env: {} });
     const initResp = await handler({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
     assert.equal(initResp.result.serverInfo.name, "@malsa-dev/subagent-router");
+    assert.equal(initResp.result.serverInfo.version, pkgVersion);
 
     const listResp = await handler({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     assert.equal(listResp.result.tools.length, 3);

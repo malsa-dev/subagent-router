@@ -25,7 +25,7 @@ const PKG = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "package.js
 function printHelp() {
   console.log(`@malsa-dev/subagent-router v${PKG.version}
 
-Multi-harness subagent router powered by Google Gemini Decision 1
+Multi-harness subagent router powered by Google Gemini Decision 2
 (zero output tokens, ~200ms) with 0ms offline heuristic fallback across
 Claude Code, OpenAI Codex CLI, and Google Gemini CLI.
 
@@ -80,7 +80,7 @@ HOOK OPTIONS
   --cross-provider        Allow cross-provider recommendations inside hook
 
 DOCTOR / BENCH OPTIONS
-  --ping                  (doctor) Send a live ping to Gemini Decision 1 API
+  --ping                  (doctor) Send a live ping to Gemini Decision 2 API
   --limit <n>             (bench) Number of tasks to run (1..40, default: 40)
   --concurrency <n>       (bench) Parallel Decisions API requests (default: 4)
 `);
@@ -210,7 +210,7 @@ function formatRouteText(route) {
   const c = route.classification;
   const sourceLabel =
     c.source === "decisions"
-      ? `gemini-decision-1 (${c.latencyMs}ms, ${c.inputTokens} in / 0 out tokens)`
+      ? `${c.model || "gemini-decision-2"} (${c.latencyMs}ms, ${c.inputTokens} in / 0 out tokens)`
       : c.source === "cache"
         ? "cache (0ms)"
         : `heuristic (${c.fallbackReason || "offline"}, 0ms)`;

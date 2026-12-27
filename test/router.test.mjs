@@ -25,7 +25,7 @@ test("config: defaults, merge validation, and API key resolution order", () => {
   try {
     const cfg = createDefaultConfig();
     assert.equal(cfg.strategy, "balanced");
-    assert.equal(cfg.decisions.model, "gemini-decision-1");
+    assert.equal(cfg.decisions.model, "gemini-decision-2");
     assert.equal(cfg.decisions.apiKeyFile, null);
     assert.ok(cfg.models.some((m) => m.provider === "claude" && m.id === "haiku"));
     assert.ok(cfg.models.some((m) => m.provider === "codex" && m.id === "gpt-6-luna"));
@@ -132,13 +132,14 @@ test("decisions: live mock API call, TTL disk/memory cache, and graceful fallbac
       { config: cfg, endpoint, apiKey: "test-key", cacheFile, env: {} },
     );
     assert.equal(r1.source, "decisions");
+    assert.equal(r1.model, "gemini-decision-2");
     assert.equal(r1.difficulty, "high");
     assert.equal(r1.taskKind, "review");
     assert.equal(r1.needsDeepReasoning, 0.91);
     assert.equal(r1.difficultyProb, 0.89);
     assert.equal(r1.inputTokens, 412);
     assert.equal(seenHeaders["x-goog-api-key"], "test-key");
-    assert.equal(seenBody.model, "gemini-decision-1");
+    assert.equal(seenBody.model, "gemini-decision-2");
     assert.equal(hits, 1);
 
     // Second identical call hits memory cache (0 network calls)
@@ -147,6 +148,7 @@ test("decisions: live mock API call, TTL disk/memory cache, and graceful fallbac
       { config: cfg, endpoint, apiKey: "test-key", cacheFile, env: {} },
     );
     assert.equal(r2.source, "cache");
+    assert.equal(r2.model, "gemini-decision-2");
     assert.equal(r2.difficulty, "high");
     assert.equal(hits, 1);
 

@@ -65,6 +65,7 @@ export async function runBenchmark(options = {}) {
     limit = BENCHMARK_SUITE.length,
     concurrency = 4,
     apiKey,
+    apiKeyFile,
     env,
     fetchImpl,
   } = options;
@@ -85,6 +86,7 @@ export async function runBenchmark(options = {}) {
           offline,
           noCache: true,
           apiKey,
+          apiKeyFile,
           env,
           fetchImpl,
         },

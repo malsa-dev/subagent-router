@@ -179,7 +179,7 @@ function upsertGeminiHook(settings, hookCommand) {
         name: "subagent-router",
         command: hookCommand,
         timeout: 10_000,
-        description: "Auto-route subagent model selection with Gemini Decision 1",
+        description: "Auto-route subagent model selection with Gemini Decision 2",
       },
     ],
   });

@@ -2,6 +2,15 @@
 
 All notable changes to `@malsa-dev/subagent-router` will be documented in this file.
 
+## [0.2.0] - 2026-12-27
+
+### Changed
+- Upgraded default Decisions API classifier model from `gemini-decision-1` to `gemini-decision-2` (zero output tokens, ~39-48% lower avg latency in same-network 40-task A/B runs, dynamic `classification.model` reporting in CLI and hooks).
+
+### Fixed
+- Forwarded `apiKeyFile` from `runBenchmark()` (`subagent-router bench --api-key-file`) to `classifyTask()` instead of falling back to offline heuristics.
+- Loaded default MCP `serverInfo.version` dynamically from `package.json` instead of a hardcoded version string.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added
